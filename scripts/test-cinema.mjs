@@ -110,6 +110,21 @@ test('Luxor joins scheduled showings to exact film content IDs instead of synops
   assert.equal(parseLuxorProgramme(html,{...source,city:'Heidelberg'},Date.parse('2027-01-01T00:00:00Z')).complete,false);
 });
 
+test('expanded Luxor programmes preserve their actual town and venue instead of inheriting Heidelberg',()=>{
+  const model={initialShowings:[{id:1,contentId:10,startDatetime:'2026-12-05T19:00:00Z',state:'scheduled'}],allContents:[{id:10,title:'Bohemian Rhapsody',releaseYear:'2018'}]};
+  const html=`<script>self.__next_f.push([1,${JSON.stringify('a:'+JSON.stringify(model))}])</script>`;
+  const bensheim={id:'bensheim-luxor',name:'Luxor-Filmpalast Bensheim',city:'Weinheim',locality:'Bensheim',url:'https://bensheim.luxor-kino.de/de/programm?date=all',kind:'program'};
+  const result=parseLuxorProgramme(html,bensheim,now);
+  assert.equal(result.complete,true);
+  assert.equal(result.screenings[0].city,'Bensheim');
+  assert.equal(result.screenings[0].cinema,'Luxor-Filmpalast Bensheim');
+  const located=locateScreenings(result.screenings,'bensheim-luxor');
+  assert.equal(located.screenings.length,1);
+  assert.ok(located.screenings[0].matchedCenters.includes('Weinheim'));
+  assert.ok(located.screenings[0].matchedCenters.includes('Heidelberg'));
+  assert.equal(located.screenings[0].matchedCenters.includes('Berlin'),false);
+});
+
 test('Weinheim weekly table derives weekday dates from explicit programme range',()=>{
   const weekdays=['Donnerstag','Freitag','Samstag','Sonntag','Montag','Dienstag','Mittwoch'];
   const html=`<b>Programm von 26.11. - 02.12.2026</b><h4 class="mt_title">Bohemian Rhapsody</h4><table><tr>${weekdays.map(day=>`<td>${day}</td>`).join('')}</tr><tr>${['','','','20:00','','',''].map(time=>`<td>${time}</td>`).join('')}</tr></table>`;

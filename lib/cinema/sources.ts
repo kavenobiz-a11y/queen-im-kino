@@ -1,4 +1,6 @@
 import type { SourceDefinition } from "./types";
+import { NEARBY_SOURCES } from "./adapters/nearby";
+import { CINESTAR_SOURCES } from "./adapters/cinestar";
 /** Public programme pages. This is a transparent source list, not a claim that
  * every cinema publishes all its future screenings in a machine-readable form. */
 export const cinemaSources: SourceDefinition[] = [
@@ -18,5 +20,9 @@ export const cinemaSources: SourceDefinition[] = [
     { id: "berlin-babylon", city: "Berlin", name: "Babylon · Programm", url: "https://babylonberlin.eu/programm", kind: "program" },
     { id: "berlin-brotfabrik", city: "Berlin", name: "Brotfabrik Kino", url: "https://www.brotfabrik-berlin.de/kino/", kind: "program" },
     { id: "berlin-arsenal", city: "Berlin", name: "Arsenal Kino", url: "https://www.arsenal-berlin.de/kino/", kind: "program" },
+    { id: "bensheim-luxor", city: "Weinheim", locality: "Bensheim", name: "Luxor-Filmpalast Bensheim", url: "https://bensheim.luxor-kino.de/de/programm?date=all", kind: "program", coordinates: { latitude: 49.670712, longitude: 8.605147 }, providerCinemaId: "1508" },
+    { id: "walldorf-luxor", city: "Heidelberg", locality: "Walldorf (Baden)", name: "Luxor-Filmpalast Walldorf", url: "https://walldorf.luxor-kino.de/de/programm?date=all", kind: "program", coordinates: { latitude: 49.292702, longitude: 8.66405 }, providerCinemaId: "945" },
+    ...NEARBY_SOURCES,
+    ...CINESTAR_SOURCES,
 ];
 export const COVERAGE_NOTE = "Gesucht wird innerhalb von 30 km Luftlinie um die fünf Stadtzentren. Bundesweite Filmlisten von Kinoheld und Kinoprogramm.com liefern auch Vorstellungen in Nachbarorten; die konkreten Kinokoordinaten entscheiden über den Umkreis. Dazu kommen automatisch ausgewertete offizielle Spielpläne und angekündigte Sondervorstellungen. Orte ohne verifizierbare Kinoposition werden separat geführt. Fehlende oder blockierte Quellen bleiben als eingeschränkt sichtbar. Programme reichen je nach Anbieter nur wenige Tage oder Wochen voraus; eine lückenlose Erfassung aller Kinos kann deshalb nicht garantiert werden.";

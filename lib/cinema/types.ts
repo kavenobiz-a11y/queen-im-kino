@@ -34,6 +34,10 @@ export type CinemaSource = {
     detail: string;
     matches: number;
     coveredCenters?: City[];
+    /** Actual town, which can differ from the selected search centre. */
+    locality?: string;
+    /** Stable provider venue ID for individually inspected cinema programmes. */
+    providerCinemaId?: string;
 };
 export type ScreeningResponse = {
     checkedAt: string;
@@ -51,6 +55,9 @@ export type SourceDefinition = {
     city: City;
     url: string;
     kind: "program" | "directory" | "movie";
+    locality?: string;
+    coordinates?: { latitude: number; longitude: number };
+    providerCinemaId?: string;
 };
 
 /** One real adapter job; aggregators may produce a source row per search area. */

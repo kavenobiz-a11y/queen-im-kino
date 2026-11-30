@@ -100,7 +100,7 @@ test('workerd: canceling the first client cannot make a later request depend on 
     assert.ok(h.state.primaryCalls >= 2,'The next request owns an independent provider operation');
     assert.ok(Number(next.headers.get('X-Fixture-Invocation')) >= 2);
     const count=h.state.primaryCalls;
-    const later=await h.mf.dispatchFetch(`${origin}/service?refresh=1`);
+    const later=await h.mf.dispatchFetch(`${origin}/service`);
     assert.equal(later.status,200);
     const cached=await later.json();
     assertUsable(cached);
@@ -111,6 +111,32 @@ test('workerd: canceling the first client cannot make a later request depend on 
     await finish(h);
     await first;
   }
+});
+
+test('workerd: two consecutive manual streamed refreshes each fetch providers, while an automatic request reuses completed data', {timeout:20_000}, async () => {
+  const h=harness();
+  try {
+    const read=async query=>{
+      const response=await h.mf.dispatchFetch(`${origin}/api/screenings?stream=1${query}`);
+      assert.equal(response.status,200);
+      return (await response.text()).trim().split('\n').map(line=>JSON.parse(line));
+    };
+    const first=await read('&refresh=1'), firstCalls=h.state.totalCalls;
+    assert.equal(first[0].type,'start'); assert.equal(first.at(-1).result.cached,false);
+    const second=await read('&refresh=1'), secondCalls=h.state.totalCalls;
+    assert.equal(second[0].type,'start');
+    assert.equal(second.some(event=>event.type==='cached'),false);
+    assert.equal(second.at(-1).type,'result');
+    assert.equal(second.at(-1).result.cached,false);
+    assert.ok(Date.parse(second.at(-1).result.checkedAt)>Date.parse(first.at(-1).result.checkedAt));
+    assert.ok(secondCalls>firstCalls,'a second click starts new outbound provider operations');
+    assert.equal(second.filter(event=>event.type==='source'&&event.phase==='completed').length,second[0].jobs.length);
+    assert.ok(second.at(-1).result.sources.some(source=>source.id.startsWith('kinoprogramm-')&&source.status==='checked'),'workerd accepts and executes the no-store GET requests');
+    const automatic=await read('');
+    assert.deepEqual(automatic.map(event=>event.type),['cached','result']);
+    assert.equal(automatic.at(-1).result.checkedAt,second.at(-1).result.checkedAt);
+    assert.equal(h.state.totalCalls,secondCalls);
+  } finally {await finish(h);}
 });
 
 test('workerd: two overlapping requests can complete independently before the older provider resolves', {timeout:20_000}, async () => {

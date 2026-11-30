@@ -5,8 +5,9 @@ import { assessRadius, coveredSourceCenters, lookupVenueGeo, OFFICIAL_CINEMA_COO
 import { inspectRegional } from "./adapters/regional";
 import { inspectOfficial } from "./adapters/official";
 import { inspectExtra } from "./adapters/extra";
+import { inspectNearbyBatch } from "./adapters/nearby";
+import { inspectCineStar } from "./adapters/cinestar";
 const CACHE_MS = 15 * 60000;
-const REFRESH_MIN_MS = 60000;
 const TIMEOUT_MS = 8000;
 const REFRESH_DEADLINE_MS = 46000;
 const MAX_FETCHES = 48;
@@ -25,7 +26,8 @@ type AdapterResult = {
     unlocatedScreenings: Screening[];
     sources: CinemaSource[];
 };
-function createFetcher(deadline: number, requestSignal: AbortSignal): FetchText {
+type ProgrammeInspection = { screenings: Screening[]; complete: boolean; detail: string };
+function createFetcher(deadline: number, requestSignal: AbortSignal, force: boolean): FetchText {
     let count = 0;
     return async (url, init = {}) => {
         requestSignal.throwIfAborted();
@@ -43,7 +45,10 @@ function createFetcher(deadline: number, requestSignal: AbortSignal): FetchText 
         }
         const timer = setTimeout(() => controller.abort(new DOMException("Source deadline reached", "TimeoutError")), Math.min(TIMEOUT_MS, remaining));
         try {
-            const response = await fetch(url, { ...init, signal: controller.signal, headers: { Accept: "text/html, application/json;q=0.9", "Accept-Language": "de-DE,de;q=0.9", ...init.headers }, redirect: "follow" });
+            // A manual refresh must also bypass the HTTP cache for programme
+            // GETs, not just this service's completed-result cache.
+            const refreshCache = force && (init.method || "GET").toUpperCase() === "GET" ? { cache: "no-store" as RequestCache } : {};
+            const response = await fetch(url, { ...init, ...refreshCache, signal: controller.signal, headers: { Accept: "text/html, application/json;q=0.9", "Accept-Language": "de-DE,de;q=0.9", ...init.headers }, redirect: "follow" });
             if (!response.ok) {
                 await response.body?.cancel();
                 throw new Error(`HTTP ${response.status}`);
@@ -110,8 +115,11 @@ export function locateScreenings(candidates: Screening[], sourceId?: string): {
     const screenings: Screening[] = [], unlocatedScreenings: Screening[] = [];
     for (const candidate of candidates) {
         const definition = sourceId ? cinemaSources.find(source => source.id === sourceId) : undefined;
-        const defaultAllowed = definition && candidate.city === definition.city && candidate.cinema === definition.name.split(" · ")[0];
-        const fallback = defaultAllowed ? OFFICIAL_CINEMA_COORDINATES[sourceId!.replace(/-vorverkauf$/, "")] : undefined;
+        const defaultAllowed = definition && candidate.city === (definition.locality || definition.city) && candidate.cinema === definition.name.split(" · ")[0];
+        const fallback = defaultAllowed
+            ? definition.coordinates ? { ...definition.coordinates, precision: "cinema" as const, sourceUrl: definition.url }
+                : OFFICIAL_CINEMA_COORDINATES[sourceId!.replace(/-vorverkauf$/, "")]
+            : undefined;
         const location = lookupVenueGeo(candidate.cinema, candidate.city) || (candidate.coordinates ? { ...candidate.coordinates, precision: candidate.locationPrecision || "cinema" as const, sourceUrl: candidate.locationSourceUrl || candidate.sourceUrl } : fallback);
         const assessment = assessRadius(location);
         if (assessment.status === "outside")
@@ -125,8 +133,19 @@ export function locateScreenings(candidates: Screening[], sourceId?: string): {
     return { screenings, unlocatedScreenings };
 }
 function coveredCenters(source: SourceDefinition): City[] {
+    if (source.coordinates) {
+        const assessment = assessRadius({ ...source.coordinates, precision: "cinema", sourceUrl: source.url });
+        if (assessment.status === "inside" || assessment.status === "outside") return assessment.matchedCenters;
+    }
     const matched = coveredSourceCenters(source.id);
     return matched.length ? matched : [source.city];
+}
+function inspectionResult(source: SourceDefinition, specific: ProgrammeInspection, now: number): AdapterResult {
+    const located = locateScreenings(specific.screenings, source.id);
+    return { ...located, sources: [{ ...source, coveredCenters: coveredCenters(source), status: specific.complete && !located.unlocatedScreenings.length ? "checked" : "review", checkedAt: new Date(now).toISOString(), matches: located.screenings.length, detail: specific.detail + (located.unlocatedScreenings.length ? ` ${located.unlocatedScreenings.length} Termine ohne verifizierte Kinoposition werden separat geführt.` : "") }] };
+}
+function unavailableResult(source: SourceDefinition, error: unknown, now: number): AdapterResult {
+    return { screenings: [], unlocatedScreenings: [], sources: [{ ...source, coveredCenters: coveredCenters(source), status: "unavailable", checkedAt: new Date(now).toISOString(), matches: 0, detail: failureDetail(error) }] };
 }
 function aggregatorSources(id: string, name: string, url: string, now: number, located: ReturnType<typeof locateScreenings>, complete: boolean, detail: string): CinemaSource[] {
     return CITIES.map(city => ({ id: `${id}-${city.toLowerCase()}`, name, city, url, coveredCenters: [city], status: complete && !located.unlocatedScreenings.length ? "checked" : "review", checkedAt: new Date(now).toISOString(), matches: located.screenings.filter(show => show.matchedCenters?.includes(city)).length, detail: detail + (located.unlocatedScreenings.length ? ` ${located.unlocatedScreenings.length} Filmtermine haben noch keine verifizierbaren Kinokoordinaten und werden separat geführt.` : "") }));
@@ -163,11 +182,8 @@ async function kinoheld(now: number, fetchText: FetchText): Promise<AdapterResul
 async function readSource(source: SourceDefinition, now: number, fetchText: FetchText): Promise<AdapterResult> {
     const checkedAt = new Date(now).toISOString();
     try {
-        const specific = await inspectRegional(source, now, fetchText) || await inspectOfficial(source, now, fetchText) || await inspectExtra(source, now, fetchText);
-        if (specific) {
-            const located = locateScreenings(specific.screenings, source.id);
-            return { ...located, sources: [{ ...source, coveredCenters: coveredCenters(source), status: specific.complete && !located.unlocatedScreenings.length ? "checked" : "review", checkedAt, matches: located.screenings.length, detail: specific.detail + (located.unlocatedScreenings.length ? ` ${located.unlocatedScreenings.length} Termine ohne verifizierte Kinoposition werden separat geführt.` : "") }] };
-        }
+        const specific = await inspectRegional(source, now, fetchText) || await inspectOfficial(source, now, fetchText) || await inspectExtra(source, now, fetchText) || await inspectCineStar(source, now, fetchText);
+        if (specific) return inspectionResult(source, specific, now);
         const html = await fetchText(source.url), text = visibleText(html);
         if (text.length < 150 || /just a moment|checking your browser|verify you are human/i.test(text.slice(0, 1500)))
             throw new Error("Unlesbares Programm");
@@ -177,7 +193,7 @@ async function readSource(source: SourceDefinition, now: number, fetchText: Fetc
     }
     catch (error) {
         logSourceFailure(source.url, error);
-        return { screenings: [], unlocatedScreenings: [], sources: [{ ...source, coveredCenters: coveredCenters(source), status: "unavailable", checkedAt, matches: 0, detail: failureDetail(error) }] };
+        return unavailableResult(source, error, now);
     }
 }
 async function limited<T, R>(values: T[], concurrency: number, run: (value: T) => Promise<R>): Promise<R[]> {
@@ -239,8 +255,8 @@ export function preserveUnavailableScreenings(current: Screening[], previous: Sc
     const retained = previous.filter(show => (uncertainUrls.has(show.sourceUrl) || (kinoProgramUncertain && show.source === "Kinoprogramm.com")) && new Date(show.startsAt).getTime() > now).map(show => ({ ...show, stale: true }));
     return deduplicateScreenings([...current, ...retained]);
 }
-async function refresh(previous: ScreeningResponse | undefined, options: SearchOptions, signal: AbortSignal, startedAt: number): Promise<ScreeningResponse> {
-    const now = Date.now(), fetchText = createFetcher(now + REFRESH_DEADLINE_MS, signal);
+async function refresh(previous: ScreeningResponse | undefined, options: SearchOptions, signal: AbortSignal, startedAt: number, force: boolean): Promise<ScreeningResponse> {
+    const now = Date.now(), fetchText = createFetcher(now + REFRESH_DEADLINE_MS, signal, force);
     const jobs: SourceJob[] = [
         { id: "kinoheld", name: "Kinoheld · bundesweite Filmsuche", coveredCenters: [...CITIES], status: "pending" },
         { id: "kinoprogramm", name: "Kinoprogramm.com · bundesweite Filmsuche", coveredCenters: [...CITIES], status: "pending" },
@@ -274,13 +290,36 @@ async function refresh(previous: ScreeningResponse | undefined, options: SearchO
             source: result.sources[0], elapsedMs: Date.now() - startedAt, ...counts });
         return result;
     }
-    const [aggregator, directory, direct] = await Promise.all([
+    const nearby = cinemaSources.filter(source => source.id.startsWith("nearby-kinoheld-"));
+    const nearbyChunks: SourceDefinition[][] = [];
+    for (let index = 0; index < nearby.length; index += 8) nearbyChunks.push(nearby.slice(index, index + 8));
+    const [aggregator, directory, direct, nearbyResults] = await Promise.all([
         run(jobs[0], () => kinoheld(now, fetchText)),
         run(jobs[1], () => kinoProgram(now, fetchText)),
-        limited(cinemaSources, 5, source => run(jobs.find(job => job.id === source.id)!, () => readSource(source, now, fetchText))),
+        limited(cinemaSources.filter(source => !source.id.startsWith("nearby-kinoheld-")), 5, source => run(jobs.find(job => job.id === source.id)!, () => readSource(source, now, fetchText))),
+        limited(nearbyChunks, 2, async chunk => {
+            // Sharing this promise is safe: it is created and consumed only
+            // within this request. All cinema starts are emitted before the
+            // batch's first microtask performs its actual provider request.
+            const inspection = Promise.resolve().then(() => {
+                signal.throwIfAborted();
+                return inspectNearbyBatch(chunk, now, fetchText);
+            }).then(results => ({ results }), (failure: unknown) => {
+                signal.throwIfAborted();
+                // One transport failure belongs to the whole request batch.
+                // Log it once while preserving a failed status for each kino.
+                logSourceFailure("https://next-live.kinoheld.de/graphql", failure);
+                return { failure };
+            });
+            return Promise.all(chunk.map(source => run(jobs.find(job => job.id === source.id)!, async () => {
+                const batch = await inspection;
+                if ("failure" in batch) return unavailableResult(source, batch.failure, now);
+                return inspectionResult(source, batch.results[source.id] || { screenings: [], complete: false, detail: "Die gemeinsame Programmabfrage lieferte für dieses Kino keine verlässlich zuordenbaren Daten." }, now);
+            })));
+        }),
     ]);
     signal.throwIfAborted();
-    const batches = [aggregator, directory, ...direct], sources = batches.flatMap(result => result.sources);
+    const batches = [aggregator, directory, ...direct, ...nearbyResults.flat()], sources = batches.flatMap(result => result.sources);
     const retained = preserveUnavailableScreenings(batches.flatMap(result => result.screenings), previous?.screenings || [], sources, now);
     const unique = deduplicateScreenings([...retained, ...batches.flatMap(result => result.unlocatedScreenings)]);
     const screenings = unique.filter(show => show.locationStatus === "inside");
@@ -348,6 +387,8 @@ export function isScreeningResponse(value: unknown, now = Date.now()): value is 
         && CITIES.includes(source.city as City) && publicUrl(source.url) && date(source.checkedAt)
         && ["checked","review","unavailable"].includes(String(source.status))
         && Number.isInteger(source.matches) && Number(source.matches) >= 0
+        && (source.locality === undefined || text(source.locality))
+        && (source.providerCinemaId === undefined || text(source.providerCinemaId))
         && (source.coveredCenters === undefined || centers(source.coveredCenters)))) return false;
     return value.screenings.every(show => validScreening(show, true))
         && (value.unlocatedScreenings === undefined || value.unlocatedScreenings.every(show => validScreening(show, false)));
@@ -377,7 +418,7 @@ export async function getScreenings(force: boolean, origin: string, options: Sea
             default?: EdgeCache;
         };
     }).caches?.default;
-    const key = new Request(`${origin}/__screening-cache/queen-v3-request-scope-radius30`);
+    const key = new Request(`${origin}/__screening-cache/queen-v5-expanded-programmes-radius30`);
     let previous = remembered(key.url);
     if (!previous && edgeCache) {
         try {
@@ -392,15 +433,17 @@ export async function getScreenings(force: boolean, origin: string, options: Sea
     }
     signal.throwIfAborted();
     const age = previous ? Date.now() - Date.parse(previous.checkedAt) : Infinity;
-    const maxAge = previous?.sources.every(source => source.status === "unavailable") ? 15000 : (force ? REFRESH_MIN_MS : CACHE_MS);
-    if (previous && age >= 0 && age < maxAge) {
+    const maxAge = previous?.sources.every(source => source.status === "unavailable") ? 15000 : CACHE_MS;
+    // Explicit user refreshes always run the sources again. Previous data is
+    // retained only as a labelled fallback if a newly attempted source fails.
+    if (!force && previous && age >= 0 && age < maxAge) {
         const result = { ...previous, cached: true, screenings: previous.screenings.filter(show => Date.parse(show.startsAt) > Date.now()), unlocatedScreenings: previous.unlocatedScreenings?.filter(show => Date.parse(show.startsAt) > Date.now()) };
         options.onProgress?.({ type: "cached", checkedAt: result.checkedAt, elapsedMs: Date.now() - startedAt, result });
         return result;
     }
     // Deliberately request-scoped: another request may start its own refresh,
     // but can never await I/O or a promise owned by a cancelled invocation.
-    const result = await refresh(previous, options, signal, startedAt);
+    const result = await refresh(previous, options, signal, startedAt, force);
     signal.throwIfAborted();
     const newest = remember(key.url, result);
     if (edgeCache && newest) {

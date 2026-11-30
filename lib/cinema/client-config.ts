@@ -12,7 +12,7 @@ export function publicAsset(path: string): string {
 
 /** Keep the existing streaming endpoint and manual-refresh semantics on both hosts. */
 export function screeningsUrl(force: boolean): string {
-  return `${apiUrl}?stream=1${force ? "&refresh=1" : ""}`;
+  return `${apiUrl}?stream=1${force ? `&refresh=1&run=${Date.now().toString(36)}` : ""}`;
 }
 
 /** Share the app root, excluding any currently open section, query, or hash. */

@@ -66,7 +66,7 @@ test('workerd CORS: allowed progress streams immediately, remains cancellable an
     assert.equal(events.some(row=>row.type==='source'&&row.phase==='completed'),true);
     assert.ok(h.state.primaryCalls>=2);
     const calls=h.state.calls;
-    const cached=await h.mf.dispatchFetch(`${api}?stream=1&refresh=1`,{headers:{Origin:pagesOrigin}});
+    const cached=await h.mf.dispatchFetch(`${api}?stream=1`,{headers:{Origin:pagesOrigin}});
     assertCors(cached);
     const cacheEvents=(await cached.text()).trim().split('\n').map(JSON.parse);
     assert.deepEqual(cacheEvents.map(row=>row.type),['cached','result']);

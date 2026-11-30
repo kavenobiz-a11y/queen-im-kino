@@ -6,6 +6,7 @@ import type { City, Screening, ScreeningResponse, SourceJob } from "../lib/cinem
 import { retainAfterFailure, shouldRefresh } from "../lib/cinema/refresh-policy";
 import { applyProgress, initialProgress, readSearchResponse, type SearchProgress } from "../lib/cinema/progress-client";
 import { invitationUrl, publicAsset, screeningsUrl } from "../lib/cinema/client-config";
+import { uniqueProgrammeSources } from "../lib/cinema/source-display";
 
 const CITIES = ["Weinheim", "Viernheim", "Mannheim", "Heidelberg", "Berlin"];
 const STORAGE = "queen-evening-v1";
@@ -48,7 +49,7 @@ function ProgressPanel({ progress, loading, checkedAt, onCancel }: { progress: S
     : progress.state === "complete" ? "Prüfung abgeschlossen"
     : progress.state === "connecting" ? "Verbindung wird aufgebaut"
     : progress.completed === progress.total ? "Ergebnisse werden zusammengeführt" : "Kinoprogramme werden live geprüft";
-  return <section className="search-progress" data-state={progress.state} data-quality={progress.failed || progress.partial ? "partial" : "checked"} aria-label="Fortschritt der Kinosuche">
+  return <section id="search-progress" className="search-progress" data-state={progress.state} data-quality={progress.failed || progress.partial ? "partial" : "checked"} aria-label="Fortschritt der Kinosuche">
     <div className="progress-heading">
       <strong aria-live="polite">{title}</strong>
       {loading ? <button className="progress-cancel" onClick={onCancel}>Abbrechen</button>
@@ -58,7 +59,7 @@ function ProgressPanel({ progress, loading, checkedAt, onCancel }: { progress: S
       <div className="progress-fill" style={{ width: `${percent}%` }}/>
     </div>}
     <div className="progress-meta">
-      {progress.state === "cached" ? <p>{checkedAt ? `Stand: ${formatDate(checkedAt, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr. ` : ""}Es wurde kein neuer Abruf gestartet. Bei manuellem Neuladen werden Ergebnisse höchstens eine Minute lang wiederverwendet.</p>
+      {progress.state === "cached" ? <p>{checkedAt ? `Stand: ${formatDate(checkedAt, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })} Uhr. ` : ""}Automatisch gespeicherter Stand. Mit „Termine neu laden“ werden alle Programme sofort frisch abgefragt.</p>
         : <>
           <p>{progress.total ? <><strong>{progress.completed} von {progress.total}</strong> Suchquellen abgeschlossen{progress.elapsedMs > 0 ? ` · ${(progress.elapsedMs / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 })} Sek.` : ""}</> : "Der Server startet die Abfrage der Kino- und Programmquellen."}</p>
           {loading && running.length > 0 && <p className="running-sources"><RefreshCw size={14} className="spin"/><span>Gerade: {running.slice(0, 3).map(job => job.name).join(" · ")}{running.length > 3 ? ` · +${running.length - 3} weitere` : ""}</span></p>}
@@ -158,7 +159,7 @@ export default function Home() {
         setData(result);
         if (result.sources.some(source => source.status === "checked")) lastSuccessfulCheck.current = Date.parse(result.checkedAt) || Date.now();
       }
-      if (force && result.cached) setToast("Gespeicherter Stand geladen. Bei manuellem Neuladen werden Ergebnisse höchstens eine Minute lang wiederverwendet.");
+      if (force && result.cached) setToast("Der Suchserver hat einen gespeicherten Stand geliefert. Bitte die Prüfung erneut starten.");
     } catch {
       if (controller.current === current) {
         setProgress(previous => ({ ...(previous || initialProgress()), state: "error" }));
@@ -187,11 +188,11 @@ export default function Home() {
   const toggleSaved = (id: string) => setSaved(old => old.includes(id) ? old.filter(item => item !== id) : [...old, id]);
   const upcoming = (data?.screenings || []).filter(item => Number.isFinite(Date.parse(item.startsAt)) && Date.parse(item.startsAt) >= Date.now());
   const screenings = upcoming.filter(item => item.locationStatus === "inside" && (city === "Alle Städte" || item.matchedCenters?.includes(city as City)) && (!onlySaved || saved.includes(item.id)) && (period === "all" || Date.parse(item.startsAt) <= Date.now() + Number(period) * 86_400_000));
-  const relevantSources = (data?.sources || []).filter(source => city === "Alle Städte" || source.coveredCenters?.includes(city as City) || source.city === city);
+  const relevantSources = uniqueProgrammeSources((data?.sources || []).filter(source => city === "Alle Städte" || source.coveredCenters?.includes(city as City) || source.city === city));
   const checked = relevantSources.filter(source => source.status === "checked").length;
   const failed = relevantSources.filter(source => source.status === "unavailable").length;
   const needsReview = relevantSources.filter(source => source.status === "review").length;
-  const sourceStatus = data ? `${checked} automatisch ausgewertet${needsReview ? ` · ${needsReview} teilweise auswertbar` : ""}${failed ? ` · ${failed} nicht erreichbar` : ""}` : "Quellenstatus nach der ersten Prüfung";
+  const sourceStatus = loading ? "Programme werden frisch geprüft …" : data ? `${checked} Programmquellen geprüft${needsReview ? ` · ${needsReview} unvollständig` : ""}${failed ? ` · ${failed} nicht erreichbar` : ""}` : "Quellenstatus nach der ersten Prüfung";
   const distanceLabel = (screening: Screening) => {
     const origin = city === "Alle Städte" ? screening.nearestCenter : city as City;
     const distance = origin ? screening.distanceByCity?.[origin] ?? screening.distanceKm : screening.distanceKm;
@@ -233,6 +234,7 @@ export default function Home() {
             <button className="button dark refresh-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={18} className={loading ? "spin" : ""}/>{loading ? "Suche läuft …" : "Termine neu laden"}</button>
           </div>
           <div className="finder-card">
+            {progress && <ProgressPanel progress={progress} loading={loading} checkedAt={data?.checkedAt} onCancel={() => controller.current?.abort("user")}/>}
             <div className="filter-top">
               <div className="city-tabs" aria-label="Stadtmitte für die Umkreissuche auswählen">{["Alle Städte", ...CITIES].map(item => <button key={item} onClick={() => setCity(item)} aria-pressed={city === item} className={city === item ? "active" : ""}>{item === "Alle Städte" && <MapPin size={15}/>} {item}</button>)}</div>
               <div className="radius-info"><span><MapPin size={15}/><span><strong>30 km Umkreis</strong> · Luftlinie ab Stadtmitte</span></span><span><RefreshCw size={14}/><span>Automatisch beim Öffnen und alle 15 Min. bei sichtbarer Seite</span></span></div>
@@ -241,8 +243,7 @@ export default function Home() {
                 <button className={`saved-filter ${onlySaved ? "selected" : ""}`} onClick={() => setOnlySaved(!onlySaved)} aria-pressed={onlySaved}><Bookmark size={16} fill={onlySaved ? "currentColor" : "none"}/><span>Gemerkte{saved.length ? ` (${saved.length})` : ""}</span></button>
               </div>
             </div>
-            <div className="search-meta"><span><span className={`status-dot ${loading ? "checking" : ""}`}/>{data ? `Letzte Prüfung: ${formatDate(data.checkedAt, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })} Uhr` : "Noch keine abgeschlossene Prüfung"}</span><button onClick={() => setModal("info")}><CircleHelp size={16}/><span>So funktioniert’s</span></button></div>
-            {progress && <ProgressPanel progress={progress} loading={loading} checkedAt={data?.checkedAt} onCancel={() => controller.current?.abort("user")}/>}
+            <div className="search-meta"><span><span className={`status-dot ${loading ? "checking" : ""}`}/>{loading ? "Alle Programme werden jetzt neu abgefragt" : data ? `Letzte Prüfung: ${formatDate(data.checkedAt, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" })} Uhr` : "Noch keine abgeschlossene Prüfung"}</span><button onClick={() => setModal("info")}><CircleHelp size={16}/><span>So funktioniert’s</span></button></div>
             {error && <div className="search-error" role="alert"><CircleHelp size={19}/><p>{error}</p><button onClick={() => void refresh()} disabled={loading}>Erneut versuchen</button></div>}
             {data?.stale && !error && <div className="search-error" role="status"><Clock3 size={18}/><p>Ein Teil der Programme war nicht erreichbar. Frühere Treffer sind gekennzeichnet – bitte beim Kino nachprüfen.</p></div>}
             {!!data?.unlocatedScreenings?.length && <div className="location-note"><MapPin size={17}/><p>Bei {data.unlocatedScreenings.length === 1 ? "einem weiteren Termin" : `${data.unlocatedScreenings.length} weiteren Terminen`} ist die Entfernung noch ungeprüft. {data.unlocatedScreenings.map((item, index) => <span key={item.id}>{index > 0 ? " · " : ""}<a href={safeLink(item.url)} target="_blank" rel="noopener noreferrer">{item.cinema}, {item.city}</a></span>)}</p></div>}
@@ -263,7 +264,7 @@ export default function Home() {
             <div className="source-bar"><span><Search size={16}/>{sourceStatus}</span><button onClick={() => setShowSources(!showSources)} aria-expanded={showSources} aria-controls="source-details">{showSources ? "Quellen ausblenden" : "Quellen & Kinoprogramme"}{showSources ? <ChevronUp size={16}/> : <ChevronDown size={16}/>}</button></div>
             {showSources && <div className="source-details" id="source-details">
               <p>{data?.coverageNote || "Die Suche prüft öffentliche Terminportale und zusätzliche Kinoprogramme. Nicht jedes Kino und jeder Sondertermin ist vollständig erfasst."}</p>
-              {relevantSources.length ? <div className="source-grid">{relevantSources.map(source => <a key={source.id} href={safeLink(source.url)} target="_blank" rel="noopener noreferrer" className="source-item"><div><strong>{source.name}</strong><span>{source.city} · {source.status === "checked" ? "Ausgewertet" : source.status === "review" ? "Teilweise auswertbar" : "Nicht erreichbar"}</span><small>{source.detail}</small></div><span className={`source-state ${source.status}`}>{source.status === "checked" ? <Check size={16}/> : source.status === "review" ? <ExternalLink size={16}/> : <Clock3 size={16}/>}</span></a>)}</div> : <p>Die Quellen erscheinen nach der ersten Prüfung. <a href="https://www.kinoheld.de/film/bohemian-rhapsody" target="_blank" rel="noopener noreferrer">Kinoheld direkt öffnen</a></p>}
+              {relevantSources.length ? <div className="source-grid">{relevantSources.map(source => <a key={source.id} href={safeLink(source.url)} target="_blank" rel="noopener noreferrer" className="source-item"><div><strong>{source.name}</strong><span>{source.locality || (source.id.startsWith("kinoheld-") || source.id.startsWith("kinoprogramm-") ? "Überregional" : source.city)} · {source.status === "checked" ? "Ausgewertet" : source.status === "review" ? "Teilweise auswertbar" : "Nicht erreichbar"}</span><small>{source.detail}</small></div><span className={`source-state ${source.status}`}>{source.status === "checked" ? <Check size={16}/> : source.status === "review" ? <ExternalLink size={16}/> : <Clock3 size={16}/>}</span></a>)}</div> : <p>Die Quellen erscheinen nach der ersten Prüfung. <a href="https://www.kinoheld.de/film/bohemian-rhapsody" target="_blank" rel="noopener noreferrer">Kinoheld direkt öffnen</a></p>}
               <p className="geo-attribution">Standortdaten: öffentliche Programmquellen und <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap-Mitwirkende</a>.</p>
             </div>}
           </div>
@@ -297,8 +298,8 @@ export default function Home() {
         <ul>
           <li><strong>30 km Umgebung:</strong> Luftlinie ab den Stadtmitten von Weinheim, Viernheim, Mannheim, Heidelberg und Berlin bis zum tatsächlichen Kino. Überschneidungen erscheinen nur einmal.</li>
           <li><strong>Echter Fortschritt:</strong> Der Server meldet den Start und Abschluss jeder Suchquelle. Der Balken zählt bearbeitete Quellen. Fehler und unvollständig lesbare Programme werden gesondert gezeigt.</li>
-          <li><strong>18 Suchaufträge:</strong> Zwei überregionale Filmverzeichnisse plus 16 zusätzliche Programmquellen. Die Verzeichnisse prüfen mehrere Städte; deshalb enthält die Quellenliste mehr Einträge. Diese Zahlen sind keine Anzahl vollständig erfasster Kinos.</li>
-          <li><strong>Aktualisierung:</strong> Beim Öffnen, bei der Rückkehr zu einer veralteten Ansicht und etwa alle 15 Minuten bei sichtbarer Seite. Ergebnisse werden bis zu 15 Minuten gespeichert. „Termine neu laden“ startet eine neue Abfrage, sobald die letzte Prüfung mindestens eine Minute zurückliegt.</li>
+          <li><strong>Mehr Kinoprogramme:</strong> Neben den Filmverzeichnissen werden viele einzelne Kinos in der Rhein-Neckar-Region und rund um Berlin geprüft. Dazu gehören auch Vorverkaufs- und Sonderprogramme. Eine Programmquelle kann mehrere Kinos abdecken; doppelte Stadtzeilen der Verzeichnisse werden nicht mehrfach gezählt.</li>
+          <li><strong>Jeder Klick lädt frisch:</strong> „Termine neu laden“ fragt die Programme sofort erneut ab – auch direkt nach einer abgeschlossenen Suche. Der Ladebalken zeigt die tatsächlich abgeschlossenen Prüfungen. Nur automatische Abfragen beim Öffnen und bei sichtbarer Seite können einen bis zu 15 Minuten alten Stand verwenden.</li>
           <li><strong>Nur belegte Spieltermine:</strong> Eine Filmseite allein reicht nicht. Ein Treffer braucht ein zukünftiges Datum, Uhrzeit und Kino. Die endgültige Buchung erfolgt beim Anbieter.</li>
           <li><strong>Grenzen:</strong> Manche Programme blockieren automatische Abrufe oder veröffentlichen Sondervorstellungen erst kurzfristig. Ein Abruffehler gilt niemals als leerer Spielplan. Eine vollständige Erfassung aller Kinos ist nicht garantiert.</li>
         </ul>

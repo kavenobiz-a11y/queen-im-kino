@@ -1,5 +1,50 @@
 # Kinodaten: Quellen, Abdeckung und Prüfung
 
+## Erweiterung vom 30. November 2026
+
+Die Suche enthält jetzt zusätzlich 67 einzeln überprüfte Kinoprogramme aus dem
+öffentlichen Kinoheld-Programmangebot und die fünf offiziellen CineStar-Programme
+von CUBIX, Tegel, Hellersdorf, KulturBrauerei und Wildau. Bensheim und Walldorf
+werden außerdem direkt über die vollständigen Luxor-Programme gelesen.
+
+Der zusätzliche Katalog steht mit Anbieter-ID, Name, tatsächlichem Ort,
+Kinokoordinaten und Quellenlink in `lib/cinema/adapters/nearby.ts`. Er umfasst
+unter anderem Hemsbach, Hirschberg, Speyer, Biblis, Frankenthal, Ketsch,
+Limburgerhof, Erbach, Grünstadt, Neustadt, Sinsheim sowie Oranienburg, Bernau,
+Kleinmachnow, Erkner, Falkensee, Potsdam und Königs Wusterhausen. Entscheidend
+ist immer der ungerundete Abstand zum tatsächlichen Kinostandort.
+
+Verzeichnisdaten alleine wurden **nicht** als geprüfte Programme gezählt:
+Die öffentlichen `cinemas`-Daten enthalten auch alte, geschlossene, doppelte,
+mobile oder falsch verortete Einträge. Aufgenommen wurden nur Standorte mit
+positiv bestätigten zukünftigen, datierten Programmen. Veraltete oder unklare
+Standorte wie die alte Sinema-Transtopia-Position wurden ausgeschlossen.
+`isBookable` bezeichnet die Ticketbuchung über den Anbieter und ist kein
+Nachweis, ob Programmdaten verfügbar sind.
+
+Bei jedem neuen Suchlauf werden bis zu acht einzelne Programme in einer
+öffentlichen GraphQL-Anfrage gebündelt. Die äußeren Filmgruppen werden
+paginiert; ein nicht vollständig gelesenes oder aktuell leeres Programm bleibt
+`review`. Ein vollständig gelesenes, datiertes Programm ohne den gesuchten
+Film kann als `checked` gelten. Jede Kinoprüfung bekommt einen eigenen echten
+Start- und Abschlussstatus. Die Livesichtung des tatsächlichen Adapters am
+30. November bestätigte alle 67 Programme mit neun HTTP-Abfragen.
+
+Primärquellen:
+
+- Öffentliche Kinoheld-Daten: https://next-live.kinoheld.de/graphql
+- Offizielle CineStar-Kinodaten: https://www.cinestar.de/api/cinema/
+- Beispiel eines offiziellen Programms: https://www.cinestar.de/api/cinema/3/show/
+- Ziel-Filmmetadaten bei CineStar: https://www.cinestar.de/api/movie/15714/
+- Luxor Bensheim: https://bensheim.luxor-kino.de/de/programm?date=all
+- Luxor Walldorf: https://walldorf.luxor-kino.de/de/programm?date=all
+
+Die Oberfläche nennt ausdrücklich **Programmquellen**. Die fünf Stadtzeilen
+eines überregionalen Verzeichnisses werden nur einmal gezählt. Damit wird aus
+einem einzigen Verzeichnis keine scheinbare Anzahl verschiedener Kinos.
+„Termine neu laden“ umgeht den Ergebnis-Cache bei jedem Klick; nur automatische
+Aufrufe dürfen einen bis zu 15 Minuten alten Stand verwenden.
+
 Recherche und technische Prüfung: 29. November 2026, Zeitzone Europe/Berlin.
 
 ## Ergebnis der Erstprüfung (vor der Umkreiserweiterung)

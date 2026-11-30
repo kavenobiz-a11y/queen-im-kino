@@ -7,7 +7,7 @@ export type ProgrammeResult = {
 };
 type FetchText = (url: string, init?: RequestInit) => Promise<string>;
 function row(source: SourceDefinition, startsAt: string, id: string, url?: string): Screening {
-    return { id: `${source.id}-${id}`, cinema: source.name.split(" · ")[0], city: source.city, startsAt, url: safeUrl(url, source.url) || source.url, source: source.name, sourceUrl: source.url, verifiedAt: new Date().toISOString() };
+    return { id: `${source.id}-${id}`, cinema: source.name.split(" · ")[0], city: source.locality || source.city, startsAt, url: safeUrl(url, source.url) || source.url, source: source.name, sourceUrl: source.url, verifiedAt: new Date().toISOString() };
 }
 function isoDay(day: number, month: number, year: number): string | undefined {
     const date = new Date(Date.UTC(year, month - 1, day));
@@ -152,7 +152,7 @@ export function parseLuxorProgramme(html: string, source: SourceDefinition, now 
             continue;
         const s = row(source, startsAt, String(show.id), show.onlineTicketUrl || show.ticketUrls?.default);
         s.verifiedAt = new Date(now).toISOString();
-        s.cinema = "Luxor-Filmpalast Heidelberg";
+        s.cinema = source.id === "heidelberg-luxor" ? "Luxor-Filmpalast Heidelberg" : source.name;
         s.language = [show.isOriginalLanguage ? "OV" : null, show.isSubtitled ? "OmU" : null, show.language].filter(Boolean).join(" · ");
         const geo = html.match(/"@type":"MovieTheater"[\s\S]*?"geo":\{"@type":"GeoCoordinates","latitude":([\d.]+),"longitude":([\d.]+)/);
         const coordinates = parseCoordinates(geo?.[1], geo?.[2]);
@@ -369,7 +369,7 @@ export async function inspectRegional(source: SourceDefinition, now: number, fet
         const result=parseKarlstorProgramme(html,source,now,details);
         return {...result,complete:result.complete&&links.length<=3};
     }
-    const parser = source.id === "weinheim-modern" ? parseWeinheimProgramme : source.id === "viernheim-kinopolis" ? parseKinopolisProgramme : source.id === "heidelberg-luxor" ? parseLuxorProgramme : source.id === "heidelberg-augustinum" ? parseAugustinumProgramme : source.id === "mannheim-cineplex" ? parseCineplexProgramme : null;
+    const parser = source.id === "weinheim-modern" ? parseWeinheimProgramme : source.id === "viernheim-kinopolis" ? parseKinopolisProgramme : ["heidelberg-luxor", "bensheim-luxor", "walldorf-luxor"].includes(source.id) ? parseLuxorProgramme : source.id === "heidelberg-augustinum" ? parseAugustinumProgramme : source.id === "mannheim-cineplex" ? parseCineplexProgramme : null;
     if (!parser)
         return null;
     return parser(await fetchText(source.url), source, now);
